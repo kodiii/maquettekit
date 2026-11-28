@@ -14,6 +14,20 @@ semantic versioning. Plugin manifests (Claude Code and Codex) always carry the s
   to ±π, one step per frame beside the 120 Hz rope).
 
 ### Added
+- **three-kit gaps closed** (found while upgrading the 3D demos), all opt-in with backward-compatible defaults:
+  - `StudioCanvas`: `onFirstFrame` and a `data-frame` (`pending` · `drawn`) wrapper attribute for cross-fading from a
+    poster; `isolate` (`will-change: filter`, its own compositing surface) for canvases that open partly under a sticky
+    header; an explicit frame request whenever rendering resumes (back on screen, tab visible, unpaused).
+  - `OrbitInspect`: release `inertia` with `friction` and `maxInertia`; `push(velocity)`, `stop()` and `coasting` on the
+    handle; an `onKeyDown(e, handle)` hook that runs before the default keys.
+  - `LightingRig`: `shadowCatcher={false}` (shadow map, no catcher plane, for scenes whose own meshes receive it),
+    `shadowSoftness`, and `followCamera` (lights and environment turn with the camera's azimuth).
+  - `HotspotAnchors`: `occludeInterval` throttle with a trailing re-test; parts hidden through an ancestor no longer
+    occlude; documented `<Bvh>` (drei) wrapping for heavy models.
+  The configurator, 3D cinematic landing, product showcase and immersive 3D hero now use these instead of their local
+  workarounds (a capture-phase key listener, a hand-rolled coast and light follower, occlusion switched off during the
+  idle sway, a castShadow toggle through the rig's handle, a CSS `will-change` on the viewer, CSS reaching into the
+  R3F container).
 - **Motion craft** (`shared/motion-craft.md`): the affirmative bar the shared rules lacked. A craft floor per profile
   (designed, physical, lit, alive, touchable), animation principles mapped to motion tokens, realism (weight and
   light), reactive drivers with catalogue starting points, direct manipulation, and a five-line motion brief.
@@ -90,6 +104,11 @@ semantic versioning. Plugin manifests (Claude Code and Codex) always carry the s
   PBR materials rather than a scan with baked lighting, shown with lighting presets.
 
 ### Fixed
+- 3D social post: the orbit-token model now has smooth normals with a 34° crease (`generate-sample-models.mjs`
+  `--only orbit-token`), so `TokenViewer` no longer recomputes them at runtime. The desktop variant drops from
+  113,184 to 64,228 bytes and from 14,368 to 6,150 vertices (5,280 triangles, unchanged). The poster is re-rendered
+  from the live view's scene (`tokenScene.ts`, `scripts/render-orbit-token-poster.mjs`) and sits in a box that
+  matches the canvas framing at every width, so the cross-fade no longer jumps.
 - `studio-3d` `physics.md` §6 taught the pattern behind the physics playground crash: its drag example called
   `setBodyType` and `setLinvel` from pointer handlers, through a ref that can still hold a freed body. The example now
   queues changes into `useBeforePhysicsStep` and checks `world.getRigidBody(rb.handle) === rb` first, and takes the
