@@ -6,6 +6,12 @@ semantic versioning. Plugin manifests (Claude Code and Codex) always carry the s
 ## [Unreleased]
 
 ### Changed
+- The installer now does the whole setup by default. It adds the skill-routing rules to each host's global rules file,
+  registers the MCP server for Codex (a marked block in `~/.codex/config.toml`) and OpenCode (`opencode.json`), and
+  runs `maquettekit setup --browsers`; `--verify` runs `doctor --browser`. Opt out with `--no-routing-rules`,
+  `--no-mcp` and `--no-setup`. An existing `maquettekit` MCP server the installer did not write is left alone, a failed
+  setup is reported without undoing the install, and uninstall removes exactly what was added. `--routing-rules` is
+  still accepted and changes nothing. Antigravity's MCP settings are printed to add by hand.
 - One spring stepper for the library: `stepSpring` (with `springState`, `springAtRest`) in `motion/spring.ts`, and
   `useSettleLoop` in `motion/hooks.ts` for "damp toward the input, then stop the loop at rest". The demos and recipes
   that carried their own copy of the same semi-implicit integrator now use it, with no change in feel.

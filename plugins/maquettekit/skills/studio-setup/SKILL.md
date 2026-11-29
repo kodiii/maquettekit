@@ -40,8 +40,9 @@ it at `~/.maquettekit/marketplace/plugins/maquettekit/tools/maquettekit.mjs`. Be
    | 3D Asset Pipeline | `@gltf-transform/*`, `meshoptimizer`, `sharp`, `gltf-validator`, `draco3dgltf` (+ Playwright for thumbnails) | `maquettekit setup --only assets` |
    | Everything | all of the above | `maquettekit setup` |
 
-3. **Ask before installing.** `setup` runs `npm install` in the Maquettekit deps directory; `--browsers` downloads
-   Chromium. Show `maquettekit setup --dry-run …` output and get consent. If the project already has Playwright
+3. **Ask before installing.** `./install.sh` already runs `setup --browsers` unless it was given `--no-setup`, so read
+   `doctor` first and install only what is missing. `setup` runs `npm install` in the Maquettekit deps directory;
+   `--browsers` downloads Chromium. Show `maquettekit setup --dry-run …` output and get consent. If the project already has Playwright
    installed, prefer it: the tools resolve dependencies from the current project too.
 4. **Install**, then run `maquettekit doctor --browser`. Confirm Chromium launches and note the graphics line:
    WebGL through a software renderer is enough for 3D diagnostics but its timings are not device timings;
@@ -54,7 +55,7 @@ it at `~/.maquettekit/marketplace/plugins/maquettekit/tools/maquettekit.mjs`. Be
 
 ## Non-negotiables
 
-- No implicit downloads, no telemetry, no uploading of project files.
+- No downloads beyond `setup` (which the installer runs by default), no telemetry, no uploading of project files.
 - Never `sudo`, never edit shell profiles, never install global packages for the user.
 - Do not delete `~/.maquettekit/backups` or the deps directory unless the user asks for a purge.
 - Optional system tools (`ktx` from KTX-Software, `blender`) are detected, never installed by Maquettekit; say

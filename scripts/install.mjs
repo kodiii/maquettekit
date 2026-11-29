@@ -3,7 +3,7 @@
 /**
  * Maquettekit local installer / upgrader / uninstaller for Claude Code, Codex, OpenCode and Google Antigravity.
  *
- *   node scripts/install.mjs install   [--host claude|codex|opencode|antigravity|all] [--mode auto|plugin|skills] [--routing-rules] [--dry-run] [--force] [--verify]
+ *   node scripts/install.mjs install   [--host claude|codex|opencode|antigravity|all] [--mode auto|plugin|skills] [--no-routing-rules] [--no-mcp] [--no-setup] [--dry-run] [--force] [--verify]
  *   node scripts/install.mjs uninstall [--host claude|codex|opencode|antigravity|all] [--purge] [--dry-run]
  *   node scripts/install.mjs status    [--json]
  *
@@ -18,11 +18,19 @@
  *     skills directory: ~/.claude/skills, ~/.agents/skills (Codex), $XDG_CONFIG_HOME/opencode/skills
  *     (default ~/.config/opencode/skills) or ~/.gemini/config/skills (Antigravity IDE and agy CLI).
  *     OpenCode also reads ~/.claude/skills and ~/.agents/skills, so it is not linked twice when those are.
- *  4. Opt-in --routing-rules: adds a marked block to each host's global rules file (Codex and OpenCode AGENTS.md,
- *     Antigravity ~/.gemini/GEMINI.md, Claude Code CLAUDE.md in skills mode) telling the agent which skill to load
- *     for which kind of UI work. Claude Code in plugin mode gets the same nudge from the plugin's prompt hook instead.
- *     Only the marked block is ever written or removed; the rest of the file is left as it was.
- *  5. Records what it did in $MAQUETTEKIT_HOME/install.json; uninstall removes exactly that.
+ *  4. Routing rules (default; --no-routing-rules to skip): adds a marked block to each host's global rules file (Codex
+ *     and OpenCode AGENTS.md, Antigravity ~/.gemini/GEMINI.md, Claude Code CLAUDE.md in skills mode) telling the agent
+ *     which skill to load for which kind of UI work. Claude Code in plugin mode gets the same nudge from the plugin's
+ *     prompt hook instead. Only the marked block is ever written or removed; the rest of the file is left as it was.
+ *  5. MCP server (default; --no-mcp to skip): registers `maquettekit mcp` with Codex (a marked block in
+ *     ~/.codex/config.toml) and OpenCode (the "maquettekit" entry of opencode.json). An existing "maquettekit" server
+ *     the installer did not write is left alone. The Claude Code plugin registers the server itself; Antigravity's
+ *     settings are printed to add by hand.
+ *  6. Tool dependencies (default; --no-setup to skip): runs `maquettekit setup --browsers` (npm install into
+ *     $MAQUETTEKIT_HOME/deps and Playwright's Chromium). This is the only step that downloads; a failure is reported
+ *     and does not undo the install.
+ *  7. Records what it did in $MAQUETTEKIT_HOME/install.json; uninstall removes exactly that. --verify then runs
+ *     `maquettekit doctor --browser`.
  * Host CLIs are invoked with argument arrays (never through a shell).
  */
 import fs from 'node:fs';
@@ -62,6 +70,13 @@ const RULES_FILES = {
   opencode: path.join(CONFIG_HOME, 'opencode', 'AGENTS.md'),
   antigravity: path.join(HOME, '.gemini', 'GEMINI.md'),
 };
+/** MCP config files written by default (Antigravity's is not known, so its settings are printed instead). */
+const MCP_FILES = {
+  codex: path.join(process.env.CODEX_HOME?.trim() || path.join(HOME, '.codex'), 'config.toml'),
+  opencode: path.join(CONFIG_HOME, 'opencode', 'opencode.json'),
+};
+const MCP_START = '# maquettekit:mcp:start (added by the Maquettekit installer; removed by uninstall)';
+const MCP_END = '# maquettekit:mcp:end';
 const RULES_START = '<!-- maquettekit:routing-rules:start (added by the Maquettekit installer; removed by uninstall) -->';
 const RULES_END = '<!-- maquettekit:routing-rules:end -->';
 const RULES_BODY = `## Maquettekit skills
@@ -111,6 +126,89 @@ function removeRules(entry) {
   if (DRY) return;
   if (entry.created && !left.trim()) fs.rmSync(entry.file);
   else fs.writeFileSync(entry.file, left);
+}
+
+const toolsEntry = () => path.join(TARGET, 'plugins', PLUGIN, 'tools', 'maquettekit.mjs');
+/** Absolute node for MCP configs: the one on PATH (a stable symlink such as /opt/homebrew/bin/node survives upgrades,
+ * and GUI apps may not have it on their PATH), else this process's binary. */
+const nodeCommand = () => which('node') ?? process.execPath;
+
+/** Remove the marked TOML block. @param {string} text */
+function stripMcpToml(text) {
+  const s = text.indexOf(MCP_START);
+  const e = s === -1 ? -1 : text.indexOf(MCP_END, s);
+  if (s === -1 || e === -1) return text;
+  const before = text.slice(0, s).replace(/\n*$/, '');
+  const after = text.slice(e + MCP_END.length).replace(/^\n*/, '');
+  if (before && after) return `${before}\n\n${after}`;
+  return before ? `${before}\n` : after;
+}
+
+function writeMcp(host, state) {
+  const file = MCP_FILES[host];
+  if (!file) return;
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  if (host === 'codex') {
+    const base = existing === null ? '' : stripMcpToml(existing).replace(/\s*$/, '');
+    if (/^\s*\[mcp_servers\.(maquettekit|"maquettekit")\]/m.test(base)) { say(`  codex: ${file} already defines an MCP server "maquettekit" — left as it is`); return; }
+    const block = `${MCP_START}\n[mcp_servers.maquettekit]\ncommand = ${JSON.stringify(nodeCommand())}\nargs = [${JSON.stringify(toolsEntry())}, "mcp"]\n${MCP_END}`;
+    act(`${existing === null ? 'create' : 'add'} Maquettekit MCP server in ${file}`);
+    if (!DRY) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${base ? `${base}\n\n` : ''}${block}\n`); }
+    state.mcp.push({ host, file, created: existing === null });
+    return;
+  }
+  // opencode.json: plain JSON only (a file with comments is left for the user to edit).
+  let json = {};
+  if (existing !== null) {
+    try { json = JSON.parse(existing); } catch { say(`  opencode: ${file} is not plain JSON — add the MCP server by hand (README → "MCP server")`); return; }
+  }
+  const ours = { type: 'local', command: [nodeCommand(), toolsEntry(), 'mcp'], enabled: true };
+  const prior = json?.mcp?.maquettekit;
+  if (prior && JSON.stringify(prior) !== JSON.stringify(ours) && !(state.prevMcp ?? []).some((m) => m.host === host)) {
+    say(`  opencode: ${file} already defines an MCP server "maquettekit" — left as it is`);
+    return;
+  }
+  act(`${existing === null ? 'create' : 'add'} Maquettekit MCP server in ${file}`);
+  if (!DRY) {
+    json.mcp = { ...(json.mcp ?? {}), maquettekit: ours };
+    if (existing === null && !json.$schema) json = { $schema: 'https://opencode.ai/config.json', ...json };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
+  }
+  state.mcp.push({ host, file, created: existing === null });
+}
+
+/** @param {{ host: string, file: string, created: boolean }} entry */
+function removeMcp(entry) {
+  if (!fs.existsSync(entry.file)) return;
+  const text = fs.readFileSync(entry.file, 'utf8');
+  if (entry.host === 'codex') {
+    if (!text.includes(MCP_START)) return;
+    const left = stripMcpToml(text);
+    act(`remove Maquettekit MCP server from ${entry.file}`);
+    if (DRY) return;
+    if (entry.created && !left.trim()) fs.rmSync(entry.file); else fs.writeFileSync(entry.file, left);
+    return;
+  }
+  let json;
+  try { json = JSON.parse(text); } catch { return; }
+  if (!json?.mcp?.maquettekit) return;
+  act(`remove Maquettekit MCP server from ${entry.file}`);
+  if (DRY) return;
+  delete json.mcp.maquettekit;
+  if (!Object.keys(json.mcp).length) delete json.mcp;
+  const onlySchema = Object.keys(json).every((k) => k === '$schema');
+  if (entry.created && onlySchema) fs.rmSync(entry.file); else fs.writeFileSync(entry.file, `${JSON.stringify(json, null, 2)}\n`);
+}
+
+/** Install the optional tool dependencies and Chromium. Reports a failure without undoing the install. */
+function runSetup(state) {
+  const args = [toolsEntry(), 'setup', '--browsers'];
+  act(`$ node ${args.join(' ')}`);
+  if (DRY) return;
+  const r = spawnSync(process.execPath, args, { stdio: 'inherit' });
+  state.setup = r.status === 0 ? 'ok' : 'failed';
+  if (r.status !== 0) say(`  ! Tool dependencies were not fully installed (exit ${r.status}). The skills work without them; retry with:\n    node "${toolsEntry()}" setup --browsers`);
 }
 
 const INVOKE = {
@@ -267,19 +365,23 @@ function install() {
     say(c > 0 ? `Upgrading ${prev.version} → ${version}` : c === 0 ? `Reinstalling ${version}` : `Installed version ${prev.version} is newer than ${version}`);
     if (c < 0 && !flag('force')) throw new Error('Refusing to downgrade. Re-run with --force to proceed.');
   }
-  const state = { version, installedAt: new Date().toISOString(), source: REPO, target: TARGET, hosts: {}, links: [], rules: [], backup: null, previousVersion: prev?.version ?? null };
+  const state = { version, installedAt: new Date().toISOString(), source: REPO, target: TARGET, hosts: {}, links: [], rules: [], mcp: [], setup: 'skipped', backup: null, previousVersion: prev?.version ?? null };
+  Object.defineProperty(state, 'prevMcp', { value: prev?.mcp ?? [], enumerable: false });
   // remove links and routing rules from the previous install before the payload moves
   for (const l of prev?.links ?? []) { if (!DRY && fs.lstatSync(l, { throwIfNoEntry: false })?.isSymbolicLink()) fs.rmSync(l); }
   for (const r of prev?.rules ?? []) removeRules(r);
+  for (const m of prev?.mcp ?? []) removeMcp(m);
   state.backup = backupExisting(prev?.version);
   stagePayload();
   for (const host of hostsFrom(opt('host', 'auto'))) installHost(host, mode, state);
-  if (flag('routing-rules')) {
+  if (!flag('no-routing-rules')) {
     for (const [host, info] of Object.entries(state.hosts)) {
       if (host === 'claude' && info.mode === 'plugin') continue; // the plugin's UserPromptSubmit hook gives the same nudge
       writeRules(host, state);
     }
   }
+  if (!flag('no-mcp')) for (const host of Object.keys(state.hosts)) writeMcp(host, state);
+  if (!flag('no-setup')) runSetup(state);
   if (!DRY) { fs.mkdirSync(S3_HOME, { recursive: true }); fs.writeFileSync(STATE, JSON.stringify(state, null, 2) + '\n'); }
   say(`\n✔ Maquettekit v${version} installed.`);
   for (const [h, i] of Object.entries(state.hosts)) {
@@ -288,12 +390,14 @@ function install() {
   }
   if (state.hosts.opencode || state.hosts.antigravity) say('  Restart OpenCode / Antigravity (or start a new chat) so they pick up the new skills.');
   for (const r of state.rules) say(`  routing rules for ${r.host}: ${r.file}`);
-  if (!flag('routing-rules') && Object.entries(state.hosts).some(([h, i]) => !(h === 'claude' && i.mode === 'plugin'))) say('  Tip: --routing-rules adds a short "which skill for which UI work" rule to each host\'s global rules file, which helps smaller models load the skills.');
-  say(`  Tools: node "${path.join(TARGET, 'plugins', PLUGIN, 'tools', 'maquettekit.mjs')}" doctor`);
-  say(`  MCP server (typed tool calls): node "${path.join(TARGET, 'plugins', PLUGIN, 'tools', 'maquettekit.mjs')}" mcp — the Claude Code plugin registers it itself; for Codex, OpenCode and Antigravity add it to their MCP settings (README → "MCP server").`);
-  say('  Optional tool dependencies (Playwright, glTF tooling): run the "setup" command of the same script.');
+  for (const m of state.mcp) say(`  MCP server for ${m.host}: ${m.file}`);
+  if (state.hosts.claude?.mode === 'plugin' && !flag('no-mcp')) say('  MCP server for claude: registered by the plugin');
+  if (state.hosts.antigravity && !flag('no-mcp')) say(`  MCP server for antigravity: add a server named "maquettekit" in its MCP settings (mcpServers) with command ${JSON.stringify(nodeCommand())} and args ${JSON.stringify([toolsEntry(), 'mcp'])}`);
+  if (state.setup === 'ok') say('  Tool dependencies and Chromium: installed');
+  if (flag('no-setup')) say(`  Tool dependencies skipped (--no-setup); install later with: node "${toolsEntry()}" setup --browsers`);
+  say(`  Tools: node "${toolsEntry()}" doctor`);
   if (flag('verify') && !DRY) {
-    const r = spawnSync(process.execPath, [path.join(TARGET, 'plugins', PLUGIN, 'tools', 'maquettekit.mjs'), 'doctor'], { stdio: 'inherit' });
+    const r = spawnSync(process.execPath, [toolsEntry(), 'doctor', ...(flag('no-setup') ? [] : ['--browser'])], { stdio: 'inherit' });
     if (r.status !== 0) throw new Error('doctor reported failures');
   }
 }
@@ -314,6 +418,9 @@ function uninstall() {
   const keptRules = [];
   for (const r of state.rules ?? []) { if (state.hosts[r.host]) keptRules.push(r); else removeRules(r); }
   state.rules = keptRules;
+  const keptMcp = [];
+  for (const m of state.mcp ?? []) { if (state.hosts[m.host]) keptMcp.push(m); else removeMcp(m); }
+  state.mcp = keptMcp;
   const oc = state.hosts.opencode;
   if (oc?.mode === 'shared' && !Object.values(state.hosts).some((i) => i.mode === 'skills' && i.dir === oc.dir)) {
     say('  opencode was reading the skills removed above — run install --host opencode to give it its own copy.');
