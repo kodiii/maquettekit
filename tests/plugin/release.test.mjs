@@ -32,7 +32,7 @@ test('plugin archive contains a self-sufficient installable payload', () => {
     const dir = path.join(x, `maquettekit-${version}`);
     const env = { ...process.env, HOME: home, MAQUETTEKIT_HOME: path.join(home, '.maquettekit'), PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` };
     delete env.CLAUDE_CONFIG_DIR;
-    const inst = spawnSync('bash', [path.join(dir, 'install.sh'), '--mode', 'skills', '--host', 'all'], { encoding: 'utf8', env });
+    const inst = spawnSync('bash', [path.join(dir, 'install.sh'), '--mode', 'skills', '--host', 'all', '--no-setup'], { encoding: 'utf8', env });
     assert.equal(inst.status, 0, inst.stdout + inst.stderr);
     const doctor = spawnSync(process.execPath, [path.join(home, '.maquettekit', 'marketplace', 'plugins', 'maquettekit', 'tools', 'maquettekit.mjs'), 'doctor', '--json'], { encoding: 'utf8', env });
     const report = JSON.parse(doctor.stdout);

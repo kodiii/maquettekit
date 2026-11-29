@@ -50,7 +50,7 @@ loading one (see `evals/README.md`). Two mechanisms make the choice explicit:
   viewer — it adds one line of context naming the skill to load. It suggests each skill at most once per session,
   never blocks or stores the prompt (only the names of skills already suggested, per session id, in the plugin data
   folder) and is switched off with `MAQUETTEKIT_ROUTING_HINTS=0`.
-- **Other hosts and skills mode:** `./install.sh --routing-rules` adds a short "which skill for which UI work" block to
+- **Other hosts and skills mode:** `./install.sh` adds (unless `--no-routing-rules`) a short "which skill for which UI work" block to
   each installed host's global rules file — Codex `~/.codex/AGENTS.md` (`$CODEX_HOME`), OpenCode
   `~/.config/opencode/AGENTS.md`, Antigravity `~/.gemini/GEMINI.md` (shared with Gemini CLI), Claude Code
   `~/.claude/CLAUDE.md` when installed in skills mode. The block sits between `maquettekit:routing-rules` markers; the
@@ -80,10 +80,10 @@ client lists no Maquettekit tools, run `maquettekit doctor` and check the client
 From a checkout or release archive:
 
 ```bash
-./install.sh                 # detects installed host CLIs, plugin mode
+./install.sh                 # detected hosts, plugin mode, routing rules, MCP server, deps + Chromium
 ./install.sh --host codex    # one host (claude, codex, opencode, antigravity, or a comma list)
 ./install.sh --mode skills   # link the skills into the host skills directory (no plugin CLI needed)
-./install.sh --routing-rules # also add the skill-routing block to each host's global rules file (opt-in)
+./install.sh --no-routing-rules --no-mcp --no-setup  # skip the routing block, the MCP registration, the deps/Chromium download
 ./install.sh --dry-run       # print every action without doing it
 ./uninstall.sh               # remove what the installer recorded; add --purge to drop backups and deps
 node scripts/install.mjs status

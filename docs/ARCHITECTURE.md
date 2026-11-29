@@ -46,7 +46,7 @@ A skill only helps if the agent loads it, and agents decide that from the frontm
 (`evals/`, run with `claude plugin eval`) measures routing per skill and the difference the plugin makes to judgement,
 single-file builds, multi-file projects and tool use, with and without the plugin. Two mechanisms back the
 descriptions up: a Claude Code `UserPromptSubmit` hook (`hooks/route-hint.mjs`) that names the skill when a prompt is
-concrete UI work, and an opt-in installer block (`--routing-rules`) in each host's global rules file. Claude Code also
+concrete UI work, and an installer block (on by default, `--no-routing-rules` to skip) in each host's global rules file. Claude Code also
 gets `agents/design-critic.md` (an unanchored, read-only screenshot critic) and an opt-in `Stop` hook
 (`hooks/review-gate.mjs`, `MAQUETTEKIT_REVIEW_GATE`) that keeps the agent working while `check` lists critical items. Change a
 description, a route or a rule, then re-run `npm run eval:triggers` and compare against the baseline in

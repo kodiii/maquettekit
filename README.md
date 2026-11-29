@@ -77,22 +77,32 @@ git clone https://github.com/kodiii/Studio3 maquettekit && cd maquettekit
 The installer copies the plugin payload to `~/.maquettekit/marketplace` (archiving any previous version to
 `~/.maquettekit/backups/`), registers it as a local marketplace and installs `maquettekit@maquettekit-marketplace` with each host
 CLI it finds. OpenCode and Antigravity have no plugin CLI, so they get the 14 skills linked into their skills directory
-instead (see below). Options: `--host claude|codex|opencode|antigravity|all` (or a comma list such as
-`--host opencode,antigravity`), `--mode plugin|skills`, `--routing-rules`, `--dry-run`, `--force`, `--verify`.
+instead (see below). By default it also adds the skill-routing rules and registers the MCP server with each host (both
+described below), and installs the optional tool dependencies and Chromium (`maquettekit setup --browsers`, the only
+step that downloads anything). Options: `--host claude|codex|opencode|antigravity|all` (or a comma list such as
+`--host opencode,antigravity`), `--mode plugin|skills`, `--no-routing-rules`, `--no-mcp`, `--no-setup`, `--dry-run`,
+`--force`, `--verify` (runs `maquettekit doctor --browser`).
 Uninstall with `./uninstall.sh` (`--purge` also removes backups and tool dependencies). Status: `node scripts/install.mjs status`.
 
 ### With your agent (Claude Code, Codex, OpenCode or Antigravity)
 
-Paste this into a Claude Code, Codex, OpenCode or Antigravity session and the agent installs Maquettekit itself:
+Paste this into a Claude Code, Codex, OpenCode or Antigravity session and the agent installs Maquettekit itself,
+including the routing rules, the MCP server, the optional tool dependencies and the browser:
 
 ```text
-Install the Maquettekit plugin: clone https://github.com/kodiii/Studio3 into ~/maquettekit-src,
-read install.sh and scripts/install.mjs before running anything, then run
-./install.sh --verify and show me the output (add --host opencode or --host antigravity if
-you are one of those). Afterwards tell me how to load the skills in this session.
+Install the Maquettekit plugin fully on this machine:
+
+1. Clone https://github.com/kodiii/Studio3 into ~/maquettekit-src (or git pull if it already exists).
+   Requires Node.js >= 20.11 and git; tell me if either is missing instead of installing them yourself.
+2. Read install.sh and scripts/install.mjs before running anything.
+3. Run ./install.sh --verify from ~/maquettekit-src and show me the output, including the doctor report
+   (add --host opencode or --host antigravity if you are one of those).
+4. Tell me how to load the skills in this session, and list anything that failed or was skipped.
 ```
 
-`install.sh` detects which host CLIs are present, registers the plugin with each and runs `maquettekit doctor`.
+`install.sh` detects which host CLIs are present, registers the plugin with each, adds the routing rules and the MCP
+server, installs the tool dependencies and Chromium, and with `--verify` runs `maquettekit doctor --browser`. Add
+`--no-setup` if you only need the design, catalogue and doctor commands, which need nothing extra.
 Plugins load when a session starts: restart the session (or run `/reload-plugins` in Claude Code). The skills then appear
 as `/maquettekit:studio-product` (Claude Code) and `$maquettekit:studio-product` (Codex). In OpenCode and Antigravity start a
 new session; the skills are plain `studio-product`, `studio-3d`, … (Antigravity: `/studio-product`). If the repository
@@ -116,8 +126,8 @@ does not add a second copy for OpenCode. Per project, either host also reads `<p
 `~/.maquettekit/marketplace/rendered-skills/*` there if you want the skills checked into one repository.
 
 **Smaller and open models often skip skills** they should load (measured in
-[`plugins/maquettekit/evals/README.md`](plugins/maquettekit/evals/README.md)). With `--routing-rules` the installer adds
-a short, marked "which skill for which UI work" block to each host's global rules file (`~/.config/opencode/AGENTS.md`,
+[`plugins/maquettekit/evals/README.md`](plugins/maquettekit/evals/README.md)). So by default (skip with
+`--no-routing-rules`) the installer adds a short, marked "which skill for which UI work" block to each host's global rules file (`~/.config/opencode/AGENTS.md`,
 `~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md`, or `~/.claude/CLAUDE.md` in skills mode); uninstall removes exactly that
 block. In Claude Code the plugin does the same with a prompt hook that names the skill when a request is UI work (off
 with `MAQUETTEKIT_ROUTING_HINTS=0`).
@@ -127,7 +137,10 @@ with `MAQUETTEKIT_ROUTING_HINTS=0`).
 The tools are also an MCP server (`maquettekit mcp`, stdio): agents call `catalog_search`, `catalog_install`,
 `design_generate`, `design_lint`, `check`, `assets_inspect` and the rest with typed JSON arguments instead of composing
 shell commands, which smaller models get right more often. The Claude Code plugin registers it automatically (its
-`.mcp.json`). For other hosts, point them at the installed copy (the installer prints the exact path):
+`.mcp.json`). The installer registers it for Codex (a marked block in `~/.codex/config.toml`) and OpenCode (the
+`maquettekit` entry in `opencode.json`), pointing at the installed copy with an absolute `node`; an existing
+`maquettekit` server it did not write is left alone, uninstall removes exactly what it added, and `--no-mcp` skips it.
+For Antigravity, or to set it up by hand, the entries look like this (the installer prints the exact path):
 
 ```toml
 # Codex — ~/.codex/config.toml
@@ -162,8 +175,8 @@ and marketplace (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace
 
 ### Optional tool dependencies
 
-The design, catalogue and doctor commands need nothing. Browser and asset tools load optional packages lazily; install
-them once (explicit, local, no telemetry):
+The design, catalogue and doctor commands need nothing. Browser and asset tools load optional packages lazily. The
+installer runs `setup --browsers` for you (local, no telemetry); after `--no-setup`, or to repair them:
 
 ```bash
 node ~/.maquettekit/marketplace/plugins/maquettekit/tools/maquettekit.mjs setup              # everything
@@ -263,7 +276,7 @@ is reported as unavailable rather than tested. Tests that cannot run in an envir
 | Packaging, both hosts | `npm run validate` | passed, 0 warnings — including `claude plugin validate` (Claude Code 2.1.332) for the plugin and the marketplace; Codex checked structurally (Codex ships no manifest validator) |
 | Types | `npm run typecheck` | library, tools and gallery clean |
 | Unit (Vitest) | `npm run test:unit` | **545 passed** in 17 files — tools (Design Intelligence and design lint, Visual Director and review match, Experience Lab, check, launch, asset pipeline, catalogue search, install and Web Component export — the export test builds two elements and drives them in Chromium; installed copies type-check outside the monorepo) and library (catalogue contract for every recipe and demo, including that metadata, loaders and registry agree and that no gallery server code imports the registry; motion engine, three-kit, StrictMode render + leak check for every non-WebGL recipe) |
-| Plugin (node:test) | `npm run test:plugin` | **38 passed, 1 skipped** — the skip is a live Codex install (no Codex CLI available); Codex command syntax is covered by a recording fake CLI. Includes a real Claude Code `plugin install`/`uninstall`, OpenCode/Antigravity skill installs and `--routing-rules` in an isolated HOME, the routing hook, the review gate, the MCP server over stdio, eval-suite structure, quick cards on long references, the skill count the gallery states, and installing from the built release archive |
+| Plugin (node:test) | `npm run test:plugin` | **40 passed, 1 skipped** — the skip is a live Codex install (no Codex CLI available); Codex command syntax is covered by a recording fake CLI. Includes a real Claude Code `plugin install`/`uninstall`, OpenCode/Antigravity skill installs, the default routing rules and MCP registration (and their opt-outs) in an isolated HOME, the routing hook, the review gate, the MCP server over stdio, eval-suite structure, quick cards on long references, the skill count the gallery states, and installing from the built release archive |
 | Skill evals (`claude plugin eval`) | `npm run eval` | routing 51/51 (default model) and 34/34 (Haiku) over 17 cases; a skill loads in 20/20 and 18/20 quality runs; every quality case scores 1.00 with the plugin on both models — see [`plugins/maquettekit/evals/README.md`](plugins/maquettekit/evals/README.md) for the with/without differences |
 | Production build | `npm run build` | 86 static routes — 81 pages plus the icons, share image, `robots.txt` and sitemap |
 | Browser (Playwright) | `npm run test:e2e` | **314 passed, 0 flaky** — every recipe (mount, 3× remount cleanup, axe in light and dark, reduced motion, 390 px), every demo (axe light/dark, keyboard focus, reduced motion + 390 px, no-WebGL fallback for 3D), gallery behaviour, 3D initialisation/loading/missing-asset/controls/GPU disposal, shader animation, visual regression, first-load JavaScript under 600 KB on nine kinds of page |
@@ -314,7 +327,8 @@ macOS CI job (defined in `.github/workflows/ci.yml`).
 ## Security and privacy
 
 - No telemetry. Tools bind to `127.0.0.1`, write only to your project's `.maquettekit/` and the paths you pass.
-- Nothing is downloaded implicitly: optional packages and browsers are installed only by `maquettekit setup`.
+- Downloads happen in one place: `maquettekit setup`, which the installer runs by default (npm packages into
+  `~/.maquettekit/deps` and Playwright's Chromium) and which `--no-setup` skips. Nothing else fetches anything.
 - Nothing is uploaded: no project file, screenshot or model leaves the machine.
 - Host CLIs and external programs are invoked with argument arrays, never through a shell string.
 - Source 3D assets are opened read-only; outputs go elsewhere and overwrites are refused unless forced (with a backup).

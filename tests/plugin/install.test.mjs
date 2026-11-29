@@ -25,8 +25,10 @@ function sandbox({ fakeClis = [] } = {}) {
   delete env.CLAUDE_CONFIG_DIR;
   delete env.XDG_CONFIG_HOME;
   delete env.CODEX_HOME;
-  const run = (...args) => spawnSync(process.execPath, [INSTALL, ...args], { encoding: 'utf8', env });
-  return { home, log, run, s3: path.join(home, '.maquettekit'), cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
+  // `install` runs "maquettekit setup --browsers" by default (npm + Chromium downloads): tests opt out unless they ask for it.
+  const raw = (...args) => spawnSync(process.execPath, [INSTALL, ...args], { encoding: 'utf8', env });
+  const run = (...args) => raw(...args, ...(args[0] === 'install' && !args.includes('--dry-run') ? ['--no-setup'] : []));
+  return { home, log, run, raw, s3: path.join(home, '.maquettekit'), cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
 }
 
 test('skills mode: install links every skill, tools run from the payload, uninstall removes everything', () => {
@@ -118,6 +120,63 @@ test('uninstalling the host OpenCode shares with leaves no dangling record', () 
   } finally { sb.cleanup(); }
 });
 
+test('defaults: routing rules and MCP server for every host, existing config kept, removed exactly on uninstall', () => {
+  const sb = sandbox();
+  try {
+    const toml = path.join(sb.home, '.codex', 'config.toml');
+    const ocJson = path.join(sb.home, '.config', 'opencode', 'opencode.json');
+    fs.mkdirSync(path.dirname(toml), { recursive: true });
+    const mine = 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"\n';
+    fs.writeFileSync(toml, mine);
+    const r = sb.run('install', '--host', 'codex,opencode,antigravity', '--mode', 'skills');
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const entry = path.join(sb.s3, 'marketplace', 'plugins', 'maquettekit', 'tools', 'maquettekit.mjs');
+    const t = fs.readFileSync(toml, 'utf8');
+    assert.ok(t.startsWith(mine.trimEnd()), 'user TOML kept above the block');
+    assert.match(t, /# maquettekit:mcp:start[^\n]*\n\[mcp_servers\.maquettekit\]\ncommand = "[^"]*node"\nargs = \[".*maquettekit\.mjs", "mcp"\]\n# maquettekit:mcp:end\n$/);
+    assert.ok(t.includes(JSON.stringify(entry)), 'points at the installed tools');
+    const oc = JSON.parse(fs.readFileSync(ocJson, 'utf8'));
+    assert.deepEqual(oc.mcp.maquettekit.command.slice(1), [entry, 'mcp']);
+    assert.equal(oc.mcp.maquettekit.type, 'local');
+    for (const f of [path.join(sb.home, '.codex', 'AGENTS.md'), path.join(sb.home, '.config', 'opencode', 'AGENTS.md'), path.join(sb.home, '.gemini', 'GEMINI.md')]) {
+      assert.match(fs.readFileSync(f, 'utf8'), /maquettekit:routing-rules:start/, f);
+    }
+    assert.match(r.stdout, /MCP server for antigravity: add a server named "maquettekit"/);
+    assert.match(r.stdout, /Tool dependencies skipped \(--no-setup\)/);
+    // reinstall: still one block, one entry
+    assert.equal(sb.run('install', '--host', 'codex,opencode,antigravity', '--mode', 'skills', '--force').status, 0);
+    assert.equal(fs.readFileSync(toml, 'utf8').split('maquettekit:mcp:start').length, 2);
+    assert.equal(sb.run('uninstall').status, 0);
+    assert.equal(fs.readFileSync(toml, 'utf8'), mine, 'user config.toml restored exactly');
+    assert.ok(!fs.existsSync(ocJson), 'opencode.json was created by the installer and is removed');
+  } finally { sb.cleanup(); }
+});
+
+test('MCP: a "maquettekit" server the user defined is left alone; --no-mcp writes nothing', () => {
+  const sb = sandbox();
+  try {
+    const toml = path.join(sb.home, '.codex', 'config.toml');
+    const ocJson = path.join(sb.home, '.config', 'opencode', 'opencode.json');
+    fs.mkdirSync(path.dirname(toml), { recursive: true });
+    fs.mkdirSync(path.dirname(ocJson), { recursive: true });
+    const t = '[mcp_servers.maquettekit]\ncommand = "/custom/node"\nargs = ["x", "mcp"]\n';
+    const j = `${JSON.stringify({ mcp: { maquettekit: { type: 'local', command: ['custom'] } }, theme: 'dark' }, null, 2)}\n`;
+    fs.writeFileSync(toml, t); fs.writeFileSync(ocJson, j);
+    const r = sb.run('install', '--host', 'codex,opencode', '--mode', 'skills');
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(toml, 'utf8'), t);
+    assert.equal(fs.readFileSync(ocJson, 'utf8'), j);
+    assert.match(r.stdout, /already defines an MCP server "maquettekit" — left as it is/);
+    assert.equal(sb.run('uninstall').status, 0);
+    assert.equal(fs.readFileSync(toml, 'utf8'), t);
+    assert.equal(fs.readFileSync(ocJson, 'utf8'), j);
+
+    fs.rmSync(toml); fs.rmSync(ocJson);
+    assert.equal(sb.run('install', '--host', 'codex,opencode', '--mode', 'skills', '--no-mcp', '--no-routing-rules').status, 0);
+    assert.ok(!fs.existsSync(toml) && !fs.existsSync(ocJson) && !fs.existsSync(path.join(sb.home, '.codex', 'AGENTS.md')));
+  } finally { sb.cleanup(); }
+});
+
 test('--routing-rules: marked block in each host rules file, user content kept, removed exactly on uninstall', () => {
   const sb = sandbox();
   try {
@@ -129,8 +188,8 @@ test('--routing-rules: marked block in each host rules file, user content kept, 
     fs.writeFileSync(oc, mine);
     const block = /<!-- maquettekit:routing-rules:start[^>]*-->\n## Maquettekit skills[\s\S]*studio-motion[\s\S]*<!-- maquettekit:routing-rules:end -->/;
 
-    // without the flag nothing is written
-    assert.equal(sb.run('install', '--host', 'antigravity').status, 0);
+    // opting out writes nothing
+    assert.equal(sb.run('install', '--host', 'antigravity', '--no-routing-rules').status, 0);
     assert.ok(!fs.existsSync(ag));
 
     const r = sb.run('install', '--host', 'codex,opencode,antigravity', '--mode', 'skills', '--routing-rules');
@@ -219,6 +278,8 @@ test('--dry-run changes nothing', () => {
     const r = sb.run('install', '--mode', 'skills', '--dry-run');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /\[dry-run\]/);
+    assert.match(r.stdout, /\[dry-run\] \$ node .*maquettekit\.mjs setup --browsers/, 'setup runs by default');
+    assert.doesNotMatch(sb.run('install', '--mode', 'skills', '--dry-run', '--no-setup').stdout, /\$ node .*setup/);
     assert.ok(!fs.existsSync(sb.s3));
     assert.ok(!fs.existsSync(path.join(sb.home, '.agents')));
   } finally { sb.cleanup(); }
