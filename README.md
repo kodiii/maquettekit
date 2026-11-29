@@ -83,16 +83,27 @@ Uninstall with `./uninstall.sh` (`--purge` also removes backups and tool depende
 
 ### With your agent (Claude Code, Codex, OpenCode or Antigravity)
 
-Paste this into a Claude Code, Codex, OpenCode or Antigravity session and the agent installs Maquettekit itself:
+Paste this into a Claude Code, Codex, OpenCode or Antigravity session and the agent installs Maquettekit itself,
+including the optional tool dependencies and the browser:
 
 ```text
-Install the Maquettekit plugin: clone https://github.com/kodiii/Studio3 into ~/maquettekit-src,
-read install.sh and scripts/install.mjs before running anything, then run
-./install.sh --verify and show me the output (add --host opencode or --host antigravity if
-you are one of those). Afterwards tell me how to load the skills in this session.
+Install the Maquettekit plugin fully on this machine:
+
+1. Clone https://github.com/kodiii/Studio3 into ~/maquettekit-src (or git pull if it already exists).
+   Requires Node.js >= 20.11 and git; tell me if either is missing instead of installing them yourself.
+2. Read install.sh and scripts/install.mjs before running anything.
+3. Run ./install.sh --verify from ~/maquettekit-src and show me the output
+   (add --host opencode or --host antigravity if you are one of those).
+4. Install the optional tool dependencies and the browser, then verify:
+   node ~/.maquettekit/marketplace/plugins/maquettekit/tools/maquettekit.mjs setup --browsers
+   node ~/.maquettekit/marketplace/plugins/maquettekit/tools/maquettekit.mjs doctor --browser
+   Show me the doctor output.
+5. Tell me how to load the skills in this session, and list anything that failed or was skipped.
 ```
 
 `install.sh` detects which host CLIs are present, registers the plugin with each and runs `maquettekit doctor`.
+Step 4 downloads Chromium for the browser tools; drop it if you only need the design, catalogue and doctor commands,
+which need nothing extra. Add `--routing-rules` to the `./install.sh` line for the routing block described below.
 Plugins load when a session starts: restart the session (or run `/reload-plugins` in Claude Code). The skills then appear
 as `/maquettekit:studio-product` (Claude Code) and `$maquettekit:studio-product` (Codex). In OpenCode and Antigravity start a
 new session; the skills are plain `studio-product`, `studio-3d`, … (Antigravity: `/studio-product`). If the repository
